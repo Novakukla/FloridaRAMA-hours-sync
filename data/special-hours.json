@@ -1,13 +1,7 @@
 {
-  "generatedAt": "2026-12-05T05:20:21.573Z",
+  "generatedAt": "2026-12-06T05:20:00.857Z",
   "notes": [],
   "rows": [
-    {
-      "type": "Limited Hours",
-      "date": "12/5",
-      "open": "5 pm",
-      "close": "10 pm"
-    },
     {
       "type": "Limited Hours",
       "date": "12/12",
