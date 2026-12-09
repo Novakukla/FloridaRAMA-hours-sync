@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T05:24:24.597Z",
+  "generatedAt": "2026-12-09T17:26:01.976Z",
   "rows": [
     {
       "day": "Today",
@@ -8,8 +8,8 @@
     },
     {
       "day": "Thursday",
-      "open": "12 pm",
-      "close": "8 pm"
+      "open": "12 am",
+      "close": "12 am"
     },
     {
       "day": "Friday",
