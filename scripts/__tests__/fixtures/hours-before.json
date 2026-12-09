@@ -3,8 +3,8 @@
   "rows": [
     {
       "day": "Today",
-      "open": "12 am",
-      "close": "12 am"
+      "open": "Closed",
+      "close": "Closed"
     },
     {
       "day": "Tuesday",
@@ -18,13 +18,13 @@
     },
     {
       "day": "Thursday",
-      "open": "12 am",
-      "close": "12 am"
+      "open": "Closed",
+      "close": "Closed"
     },
     {
       "day": "Friday",
-      "open": "12 am",
-      "close": "12 am"
+      "open": "Closed",
+      "close": "Closed"
     },
     {
       "day": "Saturday",

@@ -511,10 +511,12 @@ function buildSevenDayHours(events, now = new Date()) {
     }
 
     if (preferredCandidate) {
+      const { actual } = preferredCandidate;
+      const isOpen = !actual.isClosed && actual.openMinutes !== null && actual.closeMinutes !== null;
       rows.push({
         day: offset === 0 ? "Today" : formatDayLabel(date),
-        open: formatLabelTime(preferredCandidate.actual.openMinutes),
-        close: formatLabelTime(preferredCandidate.actual.closeMinutes),
+        open: isOpen ? formatLabelTime(actual.openMinutes) : "Closed",
+        close: isOpen ? formatLabelTime(actual.closeMinutes) : "Closed",
       });
       continue;
     }

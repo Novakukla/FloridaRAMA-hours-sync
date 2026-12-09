@@ -192,6 +192,36 @@ test("closed event on a normally-open day wins over a non-differing open recurre
   ]);
 });
 
+test("closed event on a normally-open day reads Closed in standard hours, not 12 am", () => {
+  const events = parseIcsEvents(
+    calendar(
+      [
+        "BEGIN:VEVENT",
+        "UID:normal-fridays",
+        "DTSTART;VALUE=DATE:20260626",
+        "DTEND;VALUE=DATE:20260627",
+        "RRULE:FREQ=WEEKLY;BYDAY=FR",
+        "SUMMARY:Open 12pm-8pm",
+        "END:VEVENT",
+      ].join("\n"),
+      [
+        "BEGIN:VEVENT",
+        "UID:closed-friday",
+        "DTSTART;VALUE=DATE:20260703",
+        "DTEND;VALUE=DATE:20260704",
+        "SUMMARY:Closed",
+        "END:VEVENT",
+      ].join("\n")
+    )
+  );
+
+  assert.deepEqual(buildSevenDayHours(events, new Date(2026, 6, 1, 9, 0, 0, 0))[2], {
+    day: "Friday",
+    open: "Closed",
+    close: "Closed",
+  });
+});
+
 test("closed recurrence on normally-closed Tuesdays produces no special row by itself", () => {
   const events = parseIcsEvents(
     calendar(
