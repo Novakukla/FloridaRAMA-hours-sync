@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T05:24:58.286Z",
+  "generatedAt": "2026-12-11T21:52:07.725Z",
   "notes": [],
   "rows": [
     {
@@ -9,10 +9,34 @@
       "close": "4 pm"
     },
     {
+      "type": "Bonus Hours",
+      "date": "12/22",
+      "open": "12 pm",
+      "close": "8 pm"
+    },
+    {
+      "type": "Bonus Hours",
+      "date": "12/23",
+      "open": "12 pm",
+      "close": "8 pm"
+    },
+    {
       "type": "Limited Hours",
       "date": "12/25",
       "open": "Closed",
       "close": "Closed"
+    },
+    {
+      "type": "Bonus Hours",
+      "date": "12/29",
+      "open": "12 pm",
+      "close": "8 pm"
+    },
+    {
+      "type": "Bonus Hours",
+      "date": "12/30",
+      "open": "12 pm",
+      "close": "8 pm"
     },
     {
       "type": "Limited Hours",
