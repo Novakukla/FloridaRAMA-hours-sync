@@ -1,13 +1,7 @@
 {
-  "generatedAt": "2026-12-22T05:21:29.074Z",
+  "generatedAt": "2026-12-23T05:20:24.509Z",
   "notes": [],
   "rows": [
-    {
-      "type": "Bonus Hours",
-      "date": "12/22",
-      "open": "12 pm",
-      "close": "8 pm"
-    },
     {
       "type": "Bonus Hours",
       "date": "12/23",
