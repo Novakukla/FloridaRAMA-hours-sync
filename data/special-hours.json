@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T05:20:00.764Z",
+  "generatedAt": "2026-12-26T15:45:42.598Z",
   "notes": [],
   "rows": [
     {
@@ -19,6 +19,12 @@
       "date": "12/31",
       "open": "1 pm",
       "close": "8 pm"
+    },
+    {
+      "type": "Limited Hours",
+      "date": "1/1",
+      "open": "12 pm",
+      "close": "6 pm"
     }
   ]
 }
