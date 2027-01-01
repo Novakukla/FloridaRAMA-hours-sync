@@ -1,87 +1,14 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { GoogleHoursError, googleRequest, LOCATION_HOST, LOCATION_NAME, requestToken } from "./google-hours-api.mjs";
+import {
+  HoursDataError, isDate, pendingDates, readCalendar, readHoursRecord, saveHoursRecord, todayInEasternTime,
+} from "./listing-hours-data.mjs";
 import { NORMAL_HOURS_BY_WEEKDAY } from "./sync-hours-data.mjs";
 
-const MAP_FILE = "data/map-hours.json";
 const SENT_FILE = "data/google-hours-sent.json";
-const TIME_ZONE = "America/New_York";
 const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-
-function todayInEasternTime() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(new Date());
-  const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${year}-${month}-${day}`;
-}
-
-function isDate(date) {
-  return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-    date >= "0001-01-01" && new Date(`${date}T00:00:00Z`).toJSON()?.slice(0, 10) === date;
-}
-
-function indexCalendarDays(days, from, through, errorMessage) {
-  if (!Array.isArray(days)) throw new GoogleHoursError(errorMessage);
-  const indexed = new Map();
-  for (const { date, closed, open, close } of days) {
-    if (!isDate(date) || date < from || date > through || indexed.has(date) ||
-        typeof closed !== "boolean" || (!closed && (typeof open !== "string" ||
-        typeof close !== "string" || !clockTime.test(open) || !clockTime.test(close) || open >= close))) {
-      throw new GoogleHoursError(errorMessage);
-    }
-    indexed.set(date, closed ? { date, closed } : { date, closed, open, close });
-  }
-  return indexed;
-}
-
-function readCalendar(today) {
-  const calendar = JSON.parse(readFileSync(MAP_FILE, "utf8"));
-  const { timeZone, from, through, days, needsAttention } = calendar;
-  if (timeZone !== TIME_ZONE || !isDate(from) || !isDate(through) || today < from || today > through) {
-    throw new GoogleHoursError("Map hours do not cover the current Eastern date.");
-  }
-  if (!Array.isArray(needsAttention) || needsAttention.some((date) =>
-    !isDate(date) || date < from || date > through)) {
-    throw new GoogleHoursError("Map hours are invalid.");
-  }
-  return {
-    through,
-    days: indexCalendarDays(days, from, through, "Map hours are invalid."),
-    needsAttention: new Set(needsAttention),
-  };
-}
-
-function readSentDays(today) {
-  let text;
-  try {
-    text = readFileSync(SENT_FILE, "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return { checkedOn: null, days: new Map() };
-    throw error;
-  }
-  const { checkedOn, days } = JSON.parse(text);
-  const errorMessage = "Google hours state is invalid.";
-  if (!isDate(checkedOn) || checkedOn > today) throw new GoogleHoursError(errorMessage);
-  return { checkedOn, days: indexCalendarDays(days, "0001-01-01", "9999-12-31", errorMessage) };
-}
-
-function saveSentDays(today, calendar, sent, through, needsAttention) {
-  const dates = [...new Set([...calendar.keys(), ...sent.keys()])].sort();
-  const days = dates.filter((date) => date >= today)
-    .map((date) => date > through || (!calendar.has(date) && needsAttention.has(date))
-      ? sent.get(date) : calendar.get(date)).filter(Boolean);
-  const temporaryFile = `${SENT_FILE}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporaryFile, `${JSON.stringify({ checkedOn: today, days }, null, 2)}\n`, { flag: "wx" });
-    renameSync(temporaryFile, SENT_FILE);
-  } finally {
-    rmSync(temporaryFile, { force: true });
-  }
-}
 
 function googleDate(date) {
   const [year, month, day] = date.split("-").map(Number);
@@ -207,12 +134,10 @@ async function main() {
   if (mode !== "live" && mode !== "check") throw new GoogleHoursError("Invalid Google hours mode.");
 
   const today = todayInEasternTime();
-  const { days: calendar, through, needsAttention } = readCalendar(today);
-  const { days: sent, checkedOn } = readSentDays(today);
-  const dates = [...new Set([...calendar.keys(), ...sent.keys()])].sort();
-  const pending = dates.filter((date) => date >= today && date <= through &&
-    !(needsAttention.has(date) && !calendar.has(date)) &&
-    !isDeepStrictEqual(calendar.get(date), sent.get(date)));
+  const calendarData = readCalendar(today);
+  const { days: calendar, through, needsAttention } = calendarData;
+  const { days: sent, checkedOn } = readHoursRecord(SENT_FILE, today, "Google hours state is invalid.");
+  const pending = pendingDates(today, calendarData, sent);
   if (mode === "live" && pending.length === 0 && checkedOn === today) {
     console.log("No pending Google hours changes. Daily check already complete.");
     return;
@@ -270,7 +195,7 @@ async function main() {
     }
   }
   if (mode === "live") {
-    saveSentDays(today, calendar, sent, through, needsAttention);
+    saveHoursRecord(SENT_FILE, today, calendarData, sent);
   }
   if (mismatches.length) {
     const weekdays = mismatches.map((day) => day[0] + day.slice(1).toLowerCase());
@@ -283,7 +208,8 @@ async function main() {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   main().catch((error) => {
-    console.error(error instanceof GoogleHoursError ? error.message : "Google hours sync failed.");
+    console.error(error instanceof GoogleHoursError || error instanceof HoursDataError
+      ? error.message : "Google hours sync failed.");
     process.exitCode = 1;
   });
 }

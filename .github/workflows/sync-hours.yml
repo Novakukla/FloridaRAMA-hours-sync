@@ -10,6 +10,8 @@ on:
       - "scripts/prepare-hours-commit.mjs"
       - "scripts/sync-google-hours.mjs"
       - "scripts/google-hours-api.mjs"
+      - "scripts/listing-hours-data.mjs"
+      - "scripts/remind-listing-hours.mjs"
       - "special-hours-embed.html"
       - "hours-embed.html"
       - ".github/workflows/sync-hours.yml"
@@ -109,6 +111,48 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -m "chore: record verified Google hours"
           for attempt in 1 2 3; do
+            if git push; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            git fetch origin main:refs/remotes/origin/main
+            git rebase origin/main
+          done
+
+  listing-reminder:
+    needs: sync
+    if: ${{ github.ref == 'refs/heads/main' }}
+    concurrency:
+      group: listing-hours-reminder
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main after publishing calendar data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+
+      - name: Post listing hours reminder
+        env:
+          GOOGLE_CHAT_HOURS_WEBHOOK_URL: ${{ secrets.GOOGLE_CHAT_HOURS_WEBHOOK_URL }}
+        run: node scripts/remind-listing-hours.mjs
+
+      - name: Commit announced listing hours
+        run: |
+          if [ ! -f data/listing-hours-told.json ]; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/listing-hours-told.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: record announced listing hours"
+          for attempt in 1 2 3
+          do
             if git push; then exit 0; fi
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             git fetch origin main:refs/remotes/origin/main
