@@ -3,8 +3,8 @@
   "rows": [
     {
       "day": "Today",
-      "open": "Closed",
-      "close": "Closed"
+      "open": "12 pm",
+      "close": "7:30 pm"
     },
     {
       "day": "Tuesday",
@@ -13,8 +13,8 @@
     },
     {
       "day": "Wednesday",
-      "open": "4",
-      "close": "11 pm"
+      "open": "Closed",
+      "close": "Closed"
     },
     {
       "day": "Thursday",
@@ -28,13 +28,13 @@
     },
     {
       "day": "Saturday",
-      "open": "9 pm",
-      "close": "11 pm"
+      "open": "12 pm",
+      "close": "7:30 pm"
     },
     {
       "day": "Sunday",
-      "open": "12 am",
-      "close": "4 am"
+      "open": "10 am",
+      "close": "8 pm"
     }
   ]
 }

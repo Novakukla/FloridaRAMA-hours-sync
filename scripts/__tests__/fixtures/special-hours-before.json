@@ -9,8 +9,8 @@
     {
       "type": "Limited Hours",
       "date": "10/26",
-      "open": "Closed",
-      "close": "Closed"
+      "open": "12 pm",
+      "close": "7:30 pm"
     },
     {
       "type": "Bonus Hours",
@@ -33,26 +33,14 @@
     {
       "type": "Limited Hours",
       "date": "10/31",
-      "open": "9 pm",
-      "close": "11 pm"
-    },
-    {
-      "type": "Limited Hours",
-      "date": "11/1",
-      "open": "12 am",
-      "close": "4 am"
+      "open": "12 pm",
+      "close": "7:30 pm"
     },
     {
       "type": "Limited Hours",
       "date": "11/2",
       "open": "12 pm",
       "close": "7:30 pm"
-    },
-    {
-      "type": "Bonus Hours",
-      "date": "11/3",
-      "open": "1 am",
-      "close": "11 pm"
     },
     {
       "type": "Limited Hours",

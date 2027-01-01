@@ -97,6 +97,9 @@ function parseIcsEvents(icsText) {
       current.uid = value;
     } else if (fieldName === "RECURRENCE-ID") {
       current.recurrenceId = value;
+    } else if (fieldName === "EXDATE") {
+      current.exdates ??= [];
+      current.exdates.push(...value.split(","));
     } else if (fieldName === "DTSTART") {
       current.start = parseIcsDate(value);
       current.isAllDay = /^\d{8}$/.test(value);
@@ -165,94 +168,6 @@ function makeSyntheticOccurrence(event, startDate, durationMs) {
   };
 }
 
-function getNextRecurringOccurrence(event, now) {
-  if (!event.rrule || !event.start || !event.end) {
-    return null;
-  }
-
-  const rrule = parseRRule(event.rrule);
-  const freq = (rrule.FREQ || "").toUpperCase();
-  const interval = Math.max(1, Number(rrule.INTERVAL || 1));
-  const until = parseIcsDate(rrule.UNTIL || "");
-  const durationMs = event.end.getTime() - event.start.getTime();
-
-  if (durationMs <= 0) {
-    return null;
-  }
-
-  const isWithinUntil = (startDate) => {
-    if (!until) {
-      return true;
-    }
-    return startDate.getTime() <= until.getTime();
-  };
-
-  if (freq === "DAILY") {
-    let startDate = new Date(event.start);
-
-    if (startDate.getTime() < now.getTime()) {
-      const diffDays = calendarDayNumber(now) - calendarDayNumber(startDate);
-      const jumps = Math.floor(diffDays / interval);
-      startDate = addDays(startDate, jumps * interval);
-
-      while (makeSyntheticOccurrence(event, startDate, durationMs).end < now) {
-        startDate = addDays(startDate, interval);
-      }
-    }
-
-    if (!isWithinUntil(startDate)) {
-      return null;
-    }
-
-    return makeSyntheticOccurrence(event, startDate, durationMs);
-  }
-
-  if (freq === "WEEKLY") {
-    const byDayMap = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
-    const byDays = (rrule.BYDAY || "")
-      .split(",")
-      .map((value) => byDayMap[value])
-      .filter((value) => value !== undefined);
-
-    const allowedDays = byDays.length ? byDays : [event.start.getDay()];
-    const originWeek = startOfWeek(event.start);
-    const searchStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    for (let offset = 0; offset <= 370; offset++) {
-      const probeDate = addDays(searchStart, offset);
-      if (!allowedDays.includes(probeDate.getDay())) {
-        continue;
-      }
-
-      const probeWeek = startOfWeek(probeDate);
-      const weekDiff = (calendarDayNumber(probeWeek) - calendarDayNumber(originWeek)) / 7;
-      if (weekDiff < 0 || weekDiff % interval !== 0) {
-        continue;
-      }
-
-      const occurrenceStart = new Date(probeDate);
-      occurrenceStart.setHours(
-        event.start.getHours(),
-        event.start.getMinutes(),
-        event.start.getSeconds(),
-        event.start.getMilliseconds()
-      );
-
-      if (makeSyntheticOccurrence(event, occurrenceStart, durationMs).end < now) {
-        continue;
-      }
-
-      if (!isWithinUntil(occurrenceStart)) {
-        return null;
-      }
-
-      return makeSyntheticOccurrence(event, occurrenceStart, durationMs);
-    }
-  }
-
-  return null;
-}
-
 function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new Date()) {
   if (!event.rrule || !event.start || !event.end) {
     return [event];
@@ -262,13 +177,15 @@ function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new D
   const freq = (rrule.FREQ || "").toUpperCase();
   const interval = Math.max(1, Number(rrule.INTERVAL || 1));
   const until = parseIcsDate(rrule.UNTIL || "");
+  const parsedCount = Number(rrule.COUNT);
+  const count = /^\d+$/.test(rrule.COUNT || "") && Number.isSafeInteger(parsedCount) ? parsedCount : null;
   const durationMs = event.end.getTime() - event.start.getTime();
 
   if (durationMs <= 0 || rangeEnd.getTime() < rangeStart.getTime()) {
     return [];
   }
 
-  // EXDATE is not parsed. The open-windows builder resolves RECURRENCE-ID replacements separately.
+  // Callers apply their own recurrence exclusions after expansion.
   const isWithinUntil = (startDate) => {
     if (!until) {
       return true;
@@ -281,23 +198,25 @@ function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new D
 
   if (freq === "DAILY") {
     const occurrences = [];
+    let occurrenceIndex = 0;
     let startDate = new Date(event.start);
-
-    if (startDate.getTime() < rangeStart.getTime()) {
+    if (startDate < rangeStart) {
       const diffDays = calendarDayNumber(rangeStart) - calendarDayNumber(startDate);
-      const jumps = Math.floor(diffDays / interval);
-      startDate = addDays(startDate, jumps * interval);
-
-      while (startDate.getTime() < rangeStart.getTime()) {
+      occurrenceIndex = Math.max(0, Math.ceil(diffDays / interval));
+      startDate = addDays(startDate, occurrenceIndex * interval);
+      while (startDate < rangeStart) {
         startDate = addDays(startDate, interval);
+        occurrenceIndex++;
       }
     }
 
-    while (startDate.getTime() <= rangeEnd.getTime() && isWithinUntil(startDate)) {
+    while (startDate <= rangeEnd && isWithinUntil(startDate) &&
+        (count === null || occurrenceIndex < count)) {
       if (isWithinRange(startDate)) {
         occurrences.push(makeSyntheticOccurrence(event, new Date(startDate), durationMs));
       }
       startDate = addDays(startDate, interval);
+      occurrenceIndex++;
     }
 
     return occurrences;
@@ -310,10 +229,20 @@ function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new D
       .map((value) => byDayMap[value])
       .filter((value) => value !== undefined);
 
-    const allowedDays = byDays.length ? byDays : [event.start.getDay()];
+    const allowedDays = [...new Set(byDays.length ? byDays : [event.start.getDay()])].sort((a, b) => a - b);
     const originWeek = startOfWeek(event.start);
     const searchStart = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate());
     const occurrences = [];
+    let occurrenceIndex = 0;
+
+    for (let week = new Date(originWeek); week < rangeStart; week = addDays(week, 7 * interval)) {
+      for (const day of allowedDays) {
+        const priorStart = addDays(week, day);
+        priorStart.setHours(event.start.getHours(), event.start.getMinutes(),
+          event.start.getSeconds(), event.start.getMilliseconds());
+        if (priorStart >= event.start && priorStart < rangeStart) occurrenceIndex++;
+      }
+    }
 
     for (let offset = 0; ; offset++) {
       const probeDate = addDays(searchStart, offset);
@@ -339,7 +268,7 @@ function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new D
         event.start.getMilliseconds()
       );
 
-      if (occurrenceStart.getTime() < event.start.getTime() || !isWithinRange(occurrenceStart)) {
+      if (occurrenceStart < event.start) {
         continue;
       }
 
@@ -347,35 +276,20 @@ function getRecurringOccurrencesInRange(event, rangeStart, rangeEnd, now = new D
         break;
       }
 
+      if (occurrenceStart < rangeStart) {
+        continue;
+      }
+      if (count !== null && occurrenceIndex >= count) {
+        break;
+      }
       occurrences.push(makeSyntheticOccurrence(event, occurrenceStart, durationMs));
+      occurrenceIndex++;
     }
 
     return occurrences;
   }
 
   return [event];
-}
-
-function getDisplayEvents(events, now) {
-  const displayEvents = [];
-
-  for (const event of events) {
-    if (!event.start || !event.end) {
-      continue;
-    }
-
-    if (event.end.getTime() >= now.getTime()) {
-      displayEvents.push(event);
-      continue;
-    }
-
-    const recurringOccurrence = getNextRecurringOccurrence(event, now);
-    if (recurringOccurrence) {
-      displayEvents.push(recurringOccurrence);
-    }
-  }
-
-  return displayEvents;
 }
 
 function formatDayLabel(date) {
@@ -444,108 +358,6 @@ function parseHoursFromSummary(summary) {
   return { open, close, special };
 }
 
-function buildSevenDayHours(events, now = new Date()) {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-
-  const eventsByDate = new Map();
-
-  function scoreEventForDay(event) {
-    const summary = (event.summary || "").toLowerCase();
-    let score = 0;
-
-    if (!event.synthetic) {
-      score += 3;
-    }
-    if (event.recurrenceId) {
-      score += 4;
-    }
-    if (/\b(limited|special|bonus|closed)\b/.test(summary)) {
-      score += 2;
-    }
-    return score;
-  }
-
-  function choosePreferredEvent(existing, candidate) {
-    if (!existing) {
-      return candidate;
-    }
-
-    const existingScore = scoreEventForDay(existing);
-    const candidateScore = scoreEventForDay(candidate);
-
-    if (candidateScore !== existingScore) {
-      return candidateScore > existingScore ? candidate : existing;
-    }
-
-    return candidate.start.getTime() >= existing.start.getTime() ? candidate : existing;
-  }
-
-  for (const event of events) {
-    if (isNoteEvent(event)) {
-      continue;
-    }
-
-    const key = toDateKey(event.start);
-    const existing = eventsByDate.get(key) || [];
-    existing.push(event);
-    eventsByDate.set(key, existing);
-  }
-
-  const rows = [];
-  for (let offset = 0; offset < 7; offset++) {
-    const date = new Date(today);
-    date.setDate(today.getDate() + offset);
-    const key = toDateKey(date);
-    const dayEvents = eventsByDate.get(key) || [];
-    const normal = NORMAL_HOURS_BY_WEEKDAY[date.getDay()] || null;
-
-    let preferredCandidate = null;
-    for (const event of dayEvents) {
-      const actual = parseSpecialHoursFromSummary(event.summary || "");
-      const type = classifyDifference(normal, actual);
-      if (!type) {
-        continue;
-      }
-      preferredCandidate = choosePreferredSpecialCandidate(preferredCandidate, { event, actual, type });
-    }
-
-    if (preferredCandidate) {
-      const { actual } = preferredCandidate;
-      const isOpen = !actual.isClosed && actual.openMinutes !== null && actual.closeMinutes !== null;
-      rows.push({
-        day: offset === 0 ? "Today" : formatDayLabel(date),
-        open: isOpen ? formatLabelTime(actual.openMinutes) : "Closed",
-        close: isOpen ? formatLabelTime(actual.closeMinutes) : "Closed",
-      });
-      continue;
-    }
-
-    const event = dayEvents.reduce((preferred, candidate) => choosePreferredEvent(preferred, candidate), null);
-    if (!event) {
-      rows.push({
-        day: offset === 0 ? "Today" : formatDayLabel(date),
-        open: "Closed",
-        close: "Closed",
-      });
-      continue;
-    }
-
-    const parsed = parseHoursFromSummary(event.summary);
-    rows.push({
-      day: offset === 0 ? "Today" : formatDayLabel(date),
-      open: parsed.open || "Closed",
-      close: parsed.close || "Closed",
-    });
-  }
-
-  return rows;
-}
-
-function formatDay(date) {
-  return date.toLocaleDateString(undefined, { weekday: "short" });
-}
-
 function formatMonthDay(date) {
   return date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" });
 }
@@ -610,6 +422,10 @@ function parseMinutesFrom24hText(value) {
 
 function parseWindowMinutes(summary) {
   const { open, close } = parseHoursFromSummary(summary);
+  return parseRangeMinutes(open, close);
+}
+
+function parseRangeMinutes(open, close) {
   const closeMinutes = parseTimeToMinutes(close);
   if (closeMinutes === null) {
     return null;
@@ -716,36 +532,53 @@ function buildOpenWindows(events, now = new Date()) {
   }));
 }
 
-function parseSpecialHoursFromSummary(summary) {
+function readHoursTitle(summary) {
   const text = (summary || "").trim();
-  if (!text) {
-    return { isClosed: true, openMinutes: null, closeMinutes: null };
+  if (/^NOTE:/i.test(text)) {
+    return { note: parseNoteFromSummary(text) };
   }
-
+  if (/^(?:private\s+)?event\b/i.test(text)) {
+    return { needsAttention: /\bclosed\b/i.test(text) };
+  }
   if (/\bclosed\b/i.test(text)) {
-    return { isClosed: true, openMinutes: null, closeMinutes: null };
+    return { actual: { isClosed: true } };
   }
 
-  const rangeRegex = /(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?))\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?))/i;
-  const rangeMatch = text.match(rangeRegex);
-
-  if (!rangeMatch) {
-    return { isClosed: true, openMinutes: null, closeMinutes: null };
+  if (/^(?:open|exhibit|hours|bonus hours|limited hours|special hours)\b/i.test(text)) {
+    const range = text.match(/(?<!\w)(?<!\d:)(\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)\s*(?:-|–|to)\s*(\d{1,2}(?::\d{2})?\s*[ap]\.?m\.?)(?![\w:]|\.\d)/i);
+    const minutes = range && parseRangeMinutes(range[1], range[2]);
+    if (minutes && minutes.closeMinutes > minutes.openMinutes) {
+      return { actual: { isClosed: false, ...minutes } };
+    }
+    return { needsAttention: true };
   }
 
-  const openMinutes = parseTimeToMinutes(rangeMatch[1]);
-  const closeMinutes = parseTimeToMinutes(rangeMatch[2]);
-
-  if (openMinutes === null || closeMinutes === null || closeMinutes <= openMinutes) {
-    return { isClosed: true, openMinutes: null, closeMinutes: null };
-  }
-
-  return { isClosed: false, openMinutes, closeMinutes };
+  return { needsAttention: /\b(?:open|exhibit)\b/i.test(text) && !/\bevent\b/i.test(text) };
 }
 
 function choosePreferredSpecialCandidate(existing, candidate) {
   if (!existing) {
     return candidate;
+  }
+
+  const candidateRepeats = Boolean(candidate.event.rrule) && !candidate.event.recurrenceId;
+  const existingRepeats = Boolean(existing.event.rrule) && !existing.event.recurrenceId;
+  if (candidateRepeats !== existingRepeats) {
+    return candidateRepeats ? existing : candidate;
+  }
+
+  if (!candidateRepeats && candidate.spanDays !== existing.spanDays) {
+    return candidate.spanDays < existing.spanDays ? candidate : existing;
+  }
+
+  const candidateDiffers = Boolean(candidate.type);
+  const existingDiffers = Boolean(existing.type);
+  if (candidateDiffers !== existingDiffers) {
+    return candidateDiffers ? candidate : existing;
+  }
+
+  if (candidateRepeats && candidateDiffers && candidate.spanDays !== existing.spanDays) {
+    return candidate.spanDays < existing.spanDays ? candidate : existing;
   }
 
   if (Boolean(candidate.event.recurrenceId) !== Boolean(existing.event.recurrenceId)) {
@@ -815,91 +648,144 @@ function getSpecialHoursWindow(now) {
   return { today, end };
 }
 
-function buildSpecialRows(events, now = new Date()) {
-  const { today, end } = getSpecialHoursWindow(now);
-  const expandedEvents = events.flatMap((event) => getRecurringOccurrencesInRange(event, today, end, now));
-
-  const futureEvents = expandedEvents
-    .filter((event) => event.status !== "CANCELLED")
-    .filter((event) => event.start && event.end)
-    .filter((event) => event.start >= today && event.start <= end)
-    .filter((event) => !isNoteEvent(event))
-    .sort((a, b) => a.start - b.start);
-
-  const eventsByDate = new Map();
-  for (const event of futureEvents) {
-    const key = toDateKey(event.start);
-    const existing = eventsByDate.get(key) || [];
-    existing.push(event);
-    eventsByDate.set(key, existing);
+function getWebsiteOccurrences(events, today, end) {
+  const replacedOccurrences = new Map();
+  for (const event of events) {
+    const originalStart = parseIcsDate(event.recurrenceId);
+    if (event.uid && originalStart) {
+      const starts = replacedOccurrences.get(event.uid) || new Set();
+      starts.add(originalStart.getTime());
+      replacedOccurrences.set(event.uid, starts);
+    }
   }
 
-  const rows = [];
-
-  for (let offset = 0; offset < LOOKAHEAD_DAYS; offset++) {
-    const date = new Date(today);
-    date.setDate(today.getDate() + offset);
-
-    const weekday = date.getDay();
-    const normal = NORMAL_HOURS_BY_WEEKDAY[weekday] || null;
-    const dayEvents = eventsByDate.get(toDateKey(date)) || [];
-
-    let preferredCandidate = null;
-    for (const event of dayEvents) {
-      const actual = parseSpecialHoursFromSummary(event.summary || "");
-      const type = classifyDifference(normal, actual);
-      if (!type) {
-        continue;
-      }
-      preferredCandidate = choosePreferredSpecialCandidate(preferredCandidate, { event, actual, type });
-    }
-
-    if (!preferredCandidate) {
+  const occurrences = [];
+  for (const event of events) {
+    if (event.status === "CANCELLED" || !event.start || !event.end) {
       continue;
     }
 
-    const { actual, type } = preferredCandidate;
-    let openText = "Closed";
-    let closeText = "Closed";
-    if (!actual.isClosed && actual.openMinutes !== null && actual.closeMinutes !== null) {
-      openText = formatLabelTime(actual.openMinutes);
-      closeText = formatLabelTime(actual.closeMinutes);
+    const excludedStarts = new Set((event.exdates || []).map((value) => parseIcsDate(value)?.getTime()));
+    const spanDays = event.isAllDay
+      ? calendarDayNumber(event.end) - calendarDayNumber(event.start)
+      : 0;
+    const searchStart = event.isAllDay && spanDays > 1 ? addDays(today, 1 - spanDays) : today;
+    for (const occurrence of getRecurringOccurrencesInRange(event, searchStart, end)) {
+      if (event.isAllDay
+        ? occurrence.end <= today || occurrence.start > end
+        : occurrence.start < today || occurrence.start > end) {
+        continue;
+      }
+      const start = occurrence.start.getTime();
+      // An override can appear on another day, or represent a cancellation without endpoints.
+      if (excludedStarts.has(start) ||
+          (!event.recurrenceId && replacedOccurrences.get(event.uid)?.has(start))) {
+        continue;
+      }
+      occurrences.push(occurrence);
     }
-
-    rows.push({
-      type,
-      date: formatMonthDay(date),
-      open: openText,
-      close: closeText,
-      sortTime: date.getTime(),
-    });
   }
 
-  return rows.sort((a, b) => a.sortTime - b.sortTime).map((row) => ({
-    type: row.type,
-    date: row.date,
-    open: row.open,
-    close: row.close,
-  }));
+  return occurrences.sort((a, b) => a.start - b.start);
+}
+
+function formatWebsiteHours(actual) {
+  return actual.isClosed
+    ? { open: "Closed", close: "Closed" }
+    : { open: formatLabelTime(actual.openMinutes), close: formatLabelTime(actual.closeMinutes) };
+}
+
+function formatMapTime(minutes) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+function buildWebsiteHours(events, now) {
+  const { today, end } = getSpecialHoursWindow(now);
+  const eventsByDate = new Map();
+  const specialNotes = [];
+  for (const event of getWebsiteOccurrences(events, today, end)) {
+    const title = readHoursTitle(event.summary);
+    if (title.note) {
+      specialNotes.push({ text: title.note });
+    }
+    if (title.actual || title.needsAttention) {
+      const spanDays = event.isAllDay
+        ? Math.max(1, calendarDayNumber(event.end) - calendarDayNumber(event.start))
+        : 1;
+      const firstDate = event.isAllDay && event.start < today ? today : event.start;
+      for (let date = new Date(firstDate); date <= end && (!event.isAllDay || date < event.end); date = addDays(date, 1)) {
+        const key = toDateKey(date);
+        const dayEvents = eventsByDate.get(key) || [];
+        dayEvents.push({ event, spanDays, ...title });
+        eventsByDate.set(key, dayEvents);
+        if (!event.isAllDay) break;
+      }
+    }
+  }
+
+  const hoursRows = [];
+  const specialRows = [];
+  const days = [];
+  const needsAttention = [];
+  let hasHours = false;
+
+  for (let offset = 0; offset < LOOKAHEAD_DAYS; offset++) {
+    const date = addDays(today, offset);
+    const key = toDateKey(date);
+    const normal = NORMAL_HOURS_BY_WEEKDAY[date.getDay()];
+    let preferred = null;
+    let hasDayHours = false;
+    let malformed = false;
+
+    for (const { event, spanDays, actual, needsAttention: malformedTitle } of eventsByDate.get(key) || []) {
+      malformed ||= Boolean(malformedTitle);
+      if (!actual) {
+        continue;
+      }
+      hasDayHours = true;
+      const type = classifyDifference(normal, actual);
+      const candidate = { event, spanDays, actual, type };
+      preferred = choosePreferredSpecialCandidate(preferred, candidate);
+    }
+
+    hasHours ||= hasDayHours;
+    if (malformed || (normal && !hasDayHours)) {
+      needsAttention.push(key);
+    }
+
+    const actual = preferred?.actual || (normal
+      ? { isClosed: false, openMinutes: parseMinutesFrom24hText(normal.open), closeMinutes: parseMinutesFrom24hText(normal.close) }
+      : { isClosed: true });
+    const hours = formatWebsiteHours(actual);
+
+    if (offset < 7) {
+      hoursRows.push({ day: offset === 0 ? "Today" : formatDayLabel(date), ...hours });
+    }
+    if (preferred?.type) {
+      specialRows.push({ type: preferred.type, date: formatMonthDay(date), ...hours });
+      days.push(actual.isClosed
+        ? { date: key, closed: true }
+        : { date: key, closed: false, open: formatMapTime(actual.openMinutes), close: formatMapTime(actual.closeMinutes) });
+    }
+  }
+
+  return {
+    hoursRows, specialRows, specialNotes, hasHours,
+    mapHours: { from: toDateKey(today), through: toDateKey(end), days, needsAttention },
+  };
+}
+
+function buildSevenDayHours(events, now = new Date()) {
+  return buildWebsiteHours(events, now).hoursRows;
+}
+
+function buildSpecialRows(events, now = new Date()) {
+  return buildWebsiteHours(events, now).specialRows;
 }
 
 function buildSpecialNotes(events, now = new Date()) {
-  const { today, end } = getSpecialHoursWindow(now);
-  const expandedEvents = events.flatMap((event) => getRecurringOccurrencesInRange(event, today, end, now));
-
-  return expandedEvents
-    .filter((event) => event.status !== "CANCELLED")
-    .filter((event) => event.start && event.end)
-    .filter((event) => event.start >= today && event.start <= end)
-    .map((event) => ({
-      text: parseNoteFromSummary(event.summary),
-      sortTime: event.start.getTime(),
-    }))
-    .filter((note) => note.text)
-    .sort((a, b) => a.sortTime - b.sortTime)
-    .map((note) => ({
-      text: note.text,
-    }));
+  return buildWebsiteHours(events, now).specialNotes;
 }
 
 async function main() {
@@ -914,40 +800,32 @@ async function main() {
   }
 
   const icsText = await response.text();
+  const completeCalendar = icsText.trim();
+  if (!completeCalendar.startsWith("BEGIN:VCALENDAR") || !completeCalendar.endsWith("END:VCALENDAR")) {
+    console.error("Hours data sync failed. Calendar feed is incomplete.");
+    process.exitCode = 1;
+    return;
+  }
   const now = new Date();
-  const websiteNow = new Date(now);
-  websiteNow.setHours(0, 15, 0, 0);
-
   const calendarEvents = parseIcsEvents(icsText);
-  const parsedEvents = calendarEvents
-    .filter((event) => event.status !== "CANCELLED")
-    .filter((event) => event.start && event.end);
+  const { hoursRows, specialRows, specialNotes, mapHours, hasHours } = buildWebsiteHours(calendarEvents, now);
+  if (!hasHours) {
+    console.error("Hours data sync failed. No recognized hours or closures in the 45-day window.");
+    process.exitCode = 1;
+    return;
+  }
 
-  const resolvedEvents = parsedEvents
-    .flatMap((event) => getDisplayEvents([event], websiteNow))
-    .sort((a, b) => a.start - b.start);
-  const standardHourEvents = resolvedEvents.filter((event) => !isNoteEvent(event));
-
-  const hoursRows = buildSevenDayHours(standardHourEvents.slice(0, 120), websiteNow);
-  const specialRows = buildSpecialRows(parsedEvents, websiteNow);
-  const specialNotes = buildSpecialNotes(parsedEvents, websiteNow);
   const openWindows = buildOpenWindows(calendarEvents, now);
-
-  const hoursPayload = {
-    generatedAt: new Date().toISOString(),
-    rows: hoursRows,
-  };
-
-  const specialPayload = {
-    generatedAt: new Date().toISOString(),
-    notes: specialNotes,
-    rows: specialRows,
-  };
+  const generatedAt = now.toISOString();
+  const hoursPayload = { generatedAt, rows: hoursRows };
+  const specialPayload = { generatedAt, notes: specialNotes, rows: specialRows };
+  const mapPayload = { generatedAt, timeZone: "America/New_York", ...mapHours };
 
   writeFileSync("data/hours.json", `${JSON.stringify(hoursPayload, null, 2)}\n`, "utf8");
   writeFileSync("data/special-hours.json", `${JSON.stringify(specialPayload, null, 2)}\n`, "utf8");
+  writeFileSync("data/map-hours.json", `${JSON.stringify(mapPayload, null, 2)}\n`, "utf8");
   writeFileSync("data/open-windows.json", `${JSON.stringify({
-    generatedAt: now.toISOString(),
+    generatedAt,
     timeZone: "America/New_York",
     windows: openWindows,
   }, null, 2)}\n`, "utf8");
@@ -958,11 +836,11 @@ async function main() {
 }
 
 export {
+  NORMAL_HOURS_BY_WEEKDAY,
   buildOpenWindows,
   buildSevenDayHours,
   buildSpecialNotes,
   buildSpecialRows,
-  getNextRecurringOccurrence,
   getRecurringOccurrencesInRange,
   parseIcsDate,
   parseIcsEvents,

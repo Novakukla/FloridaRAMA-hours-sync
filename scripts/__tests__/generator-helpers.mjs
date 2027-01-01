@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export function assertOpenWindowsDocument(document) {
   const offsetTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
@@ -22,24 +22,23 @@ export function assertOpenWindowsDocument(document) {
 
 export function generateAt(now, check, {
   calendar = readFileSync(new URL("./fixtures/open-windows.ics", import.meta.url), "utf8"),
-  timeZone = "America/New_York", head = false,
+  timeZone = "America/New_York", head = false, status = 0, initialData = {},
 } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "hours-sync-test-"));
   mkdirSync(join(scratch, "data"));
   try {
-    const script = fileURLToPath(new URL("../sync-hours-data.mjs", import.meta.url));
-    let entrypoint = `process.argv[1] = ${JSON.stringify(script)}; await import(pathToFileURL(process.argv[1]));`;
+    let script = fileURLToPath(new URL("../sync-hours-data.mjs", import.meta.url));
     if (head) {
       const source = execFileSync("git", ["show", "HEAD:scripts/sync-hours-data.mjs"], {
         cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8",
       });
-      const entryIndex = source.lastIndexOf("const isEntrypoint =");
-      assert.ok(entryIndex > 0);
-      const moduleUrl = "data:text/javascript;base64," + Buffer.from(source.slice(0, entryIndex) + "\nawait main();").toString("base64");
-      entrypoint = `await import(${JSON.stringify(moduleUrl)});`;
+      script = join(scratch, "sync-hours-data.mjs");
+      writeFileSync(script, source, "utf8");
+    }
+    for (const [name, contents] of Object.entries(initialData)) {
+      writeFileSync(join(scratch, "data", `${name}.json`), contents, "utf8");
     }
     const harness = `
-      import { pathToFileURL } from 'node:url';
       const Clock = Date;
       globalThis.Date = class extends Clock {
         constructor(...args) { super(...(args.length ? args : [${JSON.stringify(now)}])); }
@@ -49,18 +48,20 @@ export function generateAt(now, check, {
         if (url !== 'https://synthetic.invalid/calendar.ics') throw new Error('Unexpected feed');
         return { ok: true, text: async () => ${JSON.stringify(calendar)} };
       };
-      ${entrypoint}
     `;
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", harness], {
-      cwd: scratch, encoding: "utf8",
+    const preload = join(scratch, "offline-calendar.mjs");
+    writeFileSync(preload, harness, "utf8");
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, script], {
+      cwd: scratch, encoding: "utf8", timeout: 10000,
       env: { ...process.env, TZ: timeZone, PRIVATE_ICS_URL: "https://synthetic.invalid/calendar.ics" },
     });
-    assert.equal(result.status, 0, result.stderr);
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
     const read = (name) => readFileSync(join(scratch, "data", `${name}.json`), "utf8");
-    if (!head) {
+    if (!head && status === 0) {
       assertOpenWindowsDocument(JSON.parse(read("open-windows")));
     }
-    check(read, result);
+    check(read, result, scratch);
   } finally {
     assert.ok(resolve(scratch).startsWith(resolve(tmpdir()) + sep));
     assert.ok(scratch.includes("hours-sync-test-"));

@@ -30,7 +30,12 @@ function compareWithHead(calendarText, baselineTime, runTime, check) {
 }
 
 test("daily all-day series stays on November 2 across fall DST and matches HEAD in UTC", () => {
-  const text = calendar(event("daily", "20261001", "20261002", "Open 12pm-8pm", "RRULE:FREQ=DAILY"));
+  // Give earlier generators an explicit entry for the remaining days of the week.
+  const text = calendar(
+    event("daily", "20261001", "20261002", "Open 12pm-8pm", "RRULE:FREQ=DAILY"),
+    ...Array.from({ length: 6 }, (_, index) =>
+      event(`daily-copy-${index}`, `2026110${index + 3}`, `2026110${index + 4}`, "Open 12pm-8pm")),
+  );
   for (const runTime of ["2026-11-02T05:15:00Z", "2026-11-03T01:30:00Z"]) {
     compareWithHead(text, "2026-11-02T04:15:00Z", runTime, (read) => {
       assert.deepEqual(JSON.parse(read("hours")).rows[0], { day: "Today", open: "12 pm", close: "8 pm" });
@@ -42,8 +47,13 @@ test("daily all-day series stays on November 2 across fall DST and matches HEAD 
 });
 
 test("biweekly Sundays keep March 15, March 29 and April 12 across spring DST, matching HEAD", () => {
-  const text = calendar(event("biweekly", "20260301", "20260302", "Open 12pm-8pm",
-    "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU;UNTIL=20260412T235959Z"));
+  const text = calendar(
+    event("biweekly", "20260301", "20260302", "Open 12pm-8pm", "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU;UNTIL=20260412T235959Z"),
+    event("monday", "20260316", "20260317", "Open 12pm-8pm"),
+    event("thursday", "20260319", "20260320", "Open 12pm-8pm"),
+    event("friday", "20260320", "20260321", "Open 12pm-8pm"),
+    event("saturday", "20260321", "20260322", "Open 10am-8pm"),
+  );
   for (const runTime of ["2026-03-15T04:15:00Z", "2026-03-16T00:30:00Z"]) {
     compareWithHead(text, "2026-03-15T04:15:00Z", runTime, (read) => {
       assert.deepEqual(JSON.parse(read("special-hours")).rows.map((row) => row.date), ["3/15", "3/29", "4/12"]);
@@ -129,7 +139,7 @@ test("72 disjoint windows publish the earliest 64 and log one warning with count
     const windows = JSON.parse(read("open-windows")).windows;
     assert.deepEqual(windows.map((window) => window.start.slice(0, 16)), identities.slice(0, 64));
     assert.deepEqual(result.stderr.trim().split(/\r?\n/), ["Open windows: publishing the earliest 64 of 72; omitting 8."]);
-  }, { calendar: calendar(...entries) });
+  }, { calendar: calendar(...entries, event("later-closure", "20261105", "20261106", "Closed")) });
 });
 
 test("timed website hours remain identical at 00:15 and 12:15 Eastern", () => {

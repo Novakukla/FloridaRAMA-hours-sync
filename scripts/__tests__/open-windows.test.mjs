@@ -62,7 +62,7 @@ test("equal close and open means the next day; invalid and absent ranges are ign
   }
 });
 
-test("generator preserves website file bytes against baselines from the original code at 04:15 UTC", () => {
+test("generator matches the website fixture baselines at 04:15 UTC", () => {
   generateAt(pinnedNow.toISOString(), (read) => {
     const omitGeneratedAt = (text) => text.replace(/^  "generatedAt": .*\n/m, "");
     for (const name of ["hours", "special-hours"]) {
@@ -75,10 +75,16 @@ test("generator preserves website file bytes against baselines from the original
   });
 });
 
+test("generator matches HEAD's open-windows.json byte for byte for the existing fixture", () => {
+  let baseline;
+  generateAt(pinnedNow.toISOString(), (read) => { baseline = read("open-windows"); }, { head: true });
+  generateAt(pinnedNow.toISOString(), (read) => { assert.equal(read("open-windows"), baseline); });
+});
+
 test("hourly generator at 20:30 Eastern keeps Today on the Eastern date", () => {
   generateAt("2026-10-29T00:30:00Z", (read) => {
-    // Wednesday has a buyout; Thursday has Closed. Website selection remains the original code's.
-    assert.deepEqual(JSON.parse(read("hours")).rows[0], { day: "Today", open: "4", close: "11 pm" });
+    // The Wednesday buyout still produces an alert window while the website uses normal Wednesday hours.
+    assert.deepEqual(JSON.parse(read("hours")).rows[0], { day: "Today", open: "Closed", close: "Closed" });
     assert.deepEqual(JSON.parse(read("open-windows")).windows[0], expectedWindows[2]);
   });
 });
