@@ -1,15 +1,8 @@
 {
-  "generatedAt": "2027-01-01T20:22:42.237Z",
+  "generatedAt": "2027-01-02T05:20:00.856Z",
   "timeZone": "America/New_York",
-  "from": "2027-01-01",
-  "through": "2027-02-14",
-  "days": [
-    {
-      "date": "2027-01-01",
-      "closed": false,
-      "open": "12:00",
-      "close": "18:00"
-    }
-  ],
+  "from": "2027-01-02",
+  "through": "2027-02-15",
+  "days": [],
   "needsAttention": []
 }
